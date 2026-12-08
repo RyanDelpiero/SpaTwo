@@ -176,6 +176,22 @@
       return '62' + digits;
     };
 
+    const getCustomerTrackingUrl = (orderNo = '') => {
+      try {
+        const url = new URL(window.location.href);
+        url.search = '';
+        url.hash = '';
+        if (orderNo) {
+          url.searchParams.set('track', orderNo);
+        } else {
+          url.searchParams.set('mode', 'cek-status');
+        }
+        return url.toString();
+      } catch (e) {
+        return orderNo ? `?track=${encodeURIComponent(orderNo)}` : '?mode=cek-status';
+      }
+    };
+
     const openWhatsAppMessage = (phone, message) => {
       const formatted = formatWhatsAppPhone(phone);
       if (!formatted) return;
@@ -1041,6 +1057,9 @@
           ``,
           `${paymentInfoText}`,
           ``,
+          `Cek Status Pengerjaan Real-Time:`,
+          `${getCustomerTrackingUrl(receipt.orderNo)}`,
+          ``,
           `Terima kasih telah mempercayakan sepatu Anda di SPATWO!`,
         ].join('\n');
       };
@@ -1453,6 +1472,39 @@
                     <p className="text-[11px] text-slate-500">Terima kasih telah mempercayakan sepatu Anda di SPATWO!</p>
                   </div>
 
+                  <div className="bg-tosca-50/80 p-3 rounded-xl border border-tosca-200/80 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-tosca-800 flex items-center gap-1">
+                        <Icon name="external-link" size={12} />
+                        <span>Link Tracking Customer</span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const link = getCustomerTrackingUrl(latestReceipt.orderNo);
+                            navigator.clipboard?.writeText(link);
+                            addToast('Link Tracking Disalin', link);
+                          }}
+                          className="px-2 py-0.5 bg-white border border-tosca-200 text-tosca-800 font-bold text-[10px] rounded-md hover:bg-tosca-100"
+                        >
+                          Salin Link
+                        </button>
+                        <a
+                          href={`?track=${encodeURIComponent(latestReceipt.orderNo)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2 py-0.5 bg-tosca-700 text-white font-bold text-[10px] rounded-md hover:bg-tosca-600"
+                        >
+                          Buka
+                        </a>
+                      </div>
+                    </div>
+                    <p className="font-mono text-[10px] text-tosca-900 truncate">
+                      {getCustomerTrackingUrl(latestReceipt.orderNo)}
+                    </p>
+                  </div>
+
                   <OrderCodesSVG orderId={latestReceipt.orderNo} />
 
                   <div className="grid grid-cols-3 gap-2 pt-2">
@@ -1639,6 +1691,15 @@
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="?mode=cek-status"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-2 bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold rounded-xl hover:bg-emerald-100 inline-flex items-center gap-1.5"
+              >
+                <Icon name="external-link" size={13} />
+                <span>Portal Cek Status Customer</span>
+              </a>
               <button
                 type="button"
                 onClick={handleExportSyncJSON}
@@ -1748,9 +1809,23 @@
                               overdue ? 'border-rose-300 bg-rose-50/40' : 'border-slate-200/80'
                             }`}
                           >
-                            <div className="flex items-center justify-between text-[10px]">
-                              <span className="font-mono font-bold text-slate-500">{ord.id}</span>
-                              {overdue && <span className="px-1.5 py-0.5 bg-rose-600 text-white font-bold rounded">OVERDUE</span>}
+                            <div className="flex items-center justify-between text-[10px] gap-1">
+                              <span className="font-mono font-bold text-slate-500 truncate">{ord.id}</span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  title="Salin Link Tracking Customer"
+                                  onClick={() => {
+                                    const link = getCustomerTrackingUrl(ord.id);
+                                    navigator.clipboard?.writeText(link);
+                                    addToast('Link Tracking Disalin', `Tautan ${ord.id} siap dikirim ke ${ord.customerName}.`);
+                                  }}
+                                  className="px-1.5 py-0.5 bg-tosca-50 text-tosca-700 hover:bg-tosca-100 font-bold rounded"
+                                >
+                                  Link
+                                </button>
+                                {overdue && <span className="px-1.5 py-0.5 bg-rose-600 text-white font-bold rounded">OVERDUE</span>}
+                              </div>
                             </div>
                             <div>
                               <p className="font-bold text-slate-900 text-xs leading-snug">{ord.shoeBrand}</p>
@@ -2559,9 +2634,251 @@
     };
 
     // =========================================================================
+    // 10B. PORTAL CEK STATUS CUSTOMER MANDIRI (?track=SPW-... / ?mode=cek-status)
+    // =========================================================================
+    const CustomerPublicTrackingPortal = ({
+      orders,
+      branches,
+      customLogo,
+      customQrImage,
+      paymentInfoText,
+      cloudStatus,
+      initialQuery,
+      onExitPublicMode,
+    }) => {
+      const [query, setQuery] = useState(initialQuery || '');
+      const [searchedQuery, setSearchedQuery] = useState(initialQuery || '');
+
+      const matchedOrders = useMemo(() => {
+        const q = searchedQuery.trim().toLowerCase();
+        if (!q) return [];
+        return orders.filter((o) => {
+          const baseId = (o.id || '').toLowerCase();
+          const phone = String(o.customerPhone || '').replace(/\D/g, '');
+          const qDigits = q.replace(/\D/g, '');
+          return (
+            baseId === q ||
+            baseId.startsWith(q + '-') ||
+            baseId.includes(q) ||
+            (qDigits.length >= 6 && phone.endsWith(qDigits.slice(-8)))
+          );
+        });
+      }, [orders, searchedQuery]);
+
+      const handleSearchSubmit = (e) => {
+        e.preventDefault();
+        setSearchedQuery(query);
+      };
+
+      return (
+        <div className="min-h-screen bg-slate-50 flex flex-col">
+          {/* Header Portal Customer */}
+          <header className="bg-slate-900 text-white px-4 sm:px-6 py-4 shadow-sm">
+            <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <BrandEmblem size={42} customLogo={customLogo} />
+                <div>
+                  <h1 className="font-display font-extrabold text-base tracking-tight leading-none">
+                    SPATWO — Fresh Step Daily
+                  </h1>
+                  <p className="text-[11px] text-tosca-300 mt-1 flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-full ${cloudStatus === 'connected' ? 'bg-emerald-400 animate-pulse' : 'bg-tosca-400'}`} />
+                    <span>Portal Cek Status Perawatan Sepatu</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onExitPublicMode}
+                className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold rounded-xl transition-colors"
+              >
+                Dashboard Admin
+              </button>
+            </div>
+          </header>
+
+          {/* Main Tracking Content */}
+          <main className="flex-1 max-w-2xl w-full mx-auto p-4 sm:p-6 space-y-5">
+            {/* Search Box */}
+            <form onSubmit={handleSearchSubmit} className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
+              <div>
+                <h2 className="font-bold text-slate-900 text-sm sm:text-base">Lacak Progres Sepatu Anda</h2>
+                <p className="text-xs text-slate-500">Masukkan Nomor Order (contoh: <span className="font-mono font-semibold">SPW-20261119-089</span>) atau No. WhatsApp Anda</p>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Ketik No. Order atau No. HP..."
+                  className="flex-1 px-3.5 py-2.5 text-xs border border-slate-200 rounded-xl font-mono focus:outline-none focus:border-tosca-600"
+                />
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 bg-tosca-600 hover:bg-tosca-500 text-white font-bold text-xs rounded-xl transition-colors"
+                >
+                  Cek Status
+                </button>
+              </div>
+            </form>
+
+            {/* Result Cards */}
+            {searchedQuery.trim() && matchedOrders.length === 0 && (
+              <div className="bg-white p-8 rounded-2xl border border-slate-200/80 text-center space-y-2">
+                <p className="font-bold text-slate-900 text-sm">Order Tidak Ditemukan</p>
+                <p className="text-xs text-slate-500">
+                  Pastikan nomor order (<span className="font-mono">{searchedQuery}</span>) atau nomor WhatsApp sesuai dengan struk digital Anda.
+                </p>
+              </div>
+            )}
+
+            {matchedOrders.map((ord) => {
+              const currentStepIdx = Math.max(0, STATUS_FLOW.indexOf(ord.status));
+              const branchObj = branches.find((b) => b.id === ord.branchId) || branches[0];
+              const outletPhone = branchObj?.phone || '08111110709';
+
+              return (
+                <div key={ord.id} className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                  <div className="bg-slate-900 text-white p-4 sm:p-5 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="font-mono text-[11px] text-tosca-300 font-bold">{ord.id}</span>
+                      <h3 className="font-bold text-base mt-0.5">{ord.shoeBrand}</h3>
+                      <p className="text-xs text-slate-300">
+                        {ord.customerName} • {(ord.services || []).join(', ')}
+                      </p>
+                    </div>
+                    <span className="px-3 py-1 bg-tosca-500/20 border border-tosca-400/30 text-tosca-300 font-extrabold text-xs rounded-full shrink-0">
+                      {ord.status}
+                    </span>
+                  </div>
+
+                  <div className="p-4 sm:p-5 space-y-5">
+                    {/* Info Ringkas */}
+                    <div className="grid grid-cols-3 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200/70 text-xs">
+                      <div>
+                        <p className="text-[10px] text-slate-500">Tanggal Masuk</p>
+                        <p className="font-bold text-slate-900 mt-0.5">{ord.dateIn}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-slate-500">Estimasi Selesai</p>
+                        <p className="font-bold text-tosca-700 mt-0.5">{ord.estDone}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-slate-500">Biaya Layanan</p>
+                        <p className="font-bold text-slate-900 mt-0.5">{formatRupiah(ord.total)}</p>
+                      </div>
+                    </div>
+
+                    {/* 6-Stage Vertical Timeline */}
+                    <div>
+                      <p className="text-xs font-bold text-slate-800 mb-3">Progres Pengerjaan Workshop</p>
+                      <div className="space-y-3">
+                        {STATUS_FLOW.map((step, idx) => {
+                          const completed = idx <= currentStepIdx;
+                          const isCurrent = idx === currentStepIdx;
+                          return (
+                            <div key={step} className="flex items-start gap-3">
+                              <div className="flex flex-col items-center">
+                                <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-extrabold ${
+                                  isCurrent
+                                    ? 'bg-tosca-600 text-white ring-4 ring-tosca-100'
+                                    : completed
+                                    ? 'bg-emerald-500 text-white'
+                                    : 'bg-slate-100 text-slate-400'
+                                }`}>
+                                  {completed ? '✓' : idx + 1}
+                                </div>
+                                {idx < STATUS_FLOW.length - 1 && (
+                                  <div className={`w-0.5 h-5 mt-1 ${idx < currentStepIdx ? 'bg-emerald-400' : 'bg-slate-200'}`} />
+                                )}
+                              </div>
+                              <div className="pt-0.5">
+                                <p className={`text-xs font-bold ${isCurrent ? 'text-tosca-700' : completed ? 'text-slate-900' : 'text-slate-400'}`}>
+                                  {step}
+                                </p>
+                                {isCurrent && (
+                                  <p className="text-[11px] text-slate-500">
+                                    {step === 'Diambil'
+                                      ? 'Sepatu telah diterima kembali oleh customer.'
+                                      : step === 'QC & Siap Diambil'
+                                      ? 'Sepatu sudah bersih, lolos QC, dan siap diambil/diantar!'
+                                      : 'Sedang ditangani oleh teknisi ahli SPATWO.'}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Foto Before / After QC if available */}
+                    {(ord.photo || ord.afterPhoto) && (
+                      <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                        {ord.photo && (
+                          <div>
+                            <p className="text-[10px] font-bold text-slate-500 mb-1">Foto Kondisi Awal</p>
+                            <img src={ord.photo} alt="Before" className="w-full h-28 object-cover rounded-xl border border-slate-200" />
+                          </div>
+                        )}
+                        {ord.afterPhoto && (
+                          <div>
+                            <p className="text-[10px] font-bold text-tosca-700 mb-1">Hasil Akhir (After QC)</p>
+                            <img src={ord.afterPhoto} alt="After QC" className="w-full h-28 object-cover rounded-xl border border-tosca-200" />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Payment Info & WhatsApp Outlet Button */}
+                    <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/70 flex flex-col sm:flex-row items-center justify-between gap-3">
+                      <div className="text-center sm:text-left">
+                        <p className="text-[10px] font-bold uppercase text-slate-500">Outlet &amp; Pembayaran</p>
+                        <p className="text-xs font-bold text-slate-900">{branchObj?.name}</p>
+                        <p className="text-[11px] font-semibold text-tosca-700">{paymentInfoText}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openWhatsAppMessage(
+                            outletPhone,
+                            `Halo Admin SPATWO, saya ${ord.customerName} ingin menanyakan status order *${ord.id}* (${ord.shoeBrand}). Terima kasih!`
+                          )
+                        }
+                        className="w-full sm:w-auto px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shrink-0"
+                      >
+                        <Icon name="message-circle" size={15} />
+                        <span>Hubungi Outlet via WA</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </main>
+        </div>
+      );
+    };
+
+    // =========================================================================
     // 11. MAIN ENTERPRISE SHELL APPLICATION (WITH REAL-TIME FIRESTORE SYNC)
     // =========================================================================
     const App = () => {
+      const initialPublicParams = useMemo(() => {
+        try {
+          const params = new URLSearchParams(window.location.search);
+          const track = params.get('track') || '';
+          const mode = params.get('mode') || '';
+          return {
+            isPublic: Boolean(track) || mode === 'cek-status',
+            trackQuery: track,
+          };
+        } catch (e) {
+          return { isPublic: false, trackQuery: '' };
+        }
+      }, []);
+
+      const [publicMode, setPublicMode] = useState(initialPublicParams.isPublic);
       const [role, setRole] = useState('owner');
       const [activeMenu, setActiveMenu] = useState('dashboard');
       const [selectedBranch, setSelectedBranch] = useState('ALL');
@@ -3028,6 +3345,29 @@
       };
 
       const activeMenuObj = menuItems.find((m) => m.id === activeMenu) || menuItems[0];
+
+      if (publicMode) {
+        return (
+          <CustomerPublicTrackingPortal
+            orders={orders}
+            branches={branches}
+            customLogo={customLogo}
+            customQrImage={customQrImage}
+            paymentInfoText={paymentInfoText}
+            cloudStatus={cloudStatus}
+            initialQuery={initialPublicParams.trackQuery}
+            onExitPublicMode={() => {
+              setPublicMode(false);
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('track');
+                url.searchParams.delete('mode');
+                window.history.replaceState({}, '', url.toString());
+              } catch (e) {}
+            }}
+          />
+        );
+      }
 
       return (
         <div className="min-h-screen flex bg-slate-50">
